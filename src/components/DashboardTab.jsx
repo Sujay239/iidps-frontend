@@ -22,12 +22,69 @@ const RingAnimation = () => (
   </svg>
 );
 
-const DashboardTab = () => {
-  const mockAlerts = [
-    { type: 'Port Scan detected',  source: '192.168.1.50', action: 'Blocked',   time: '2m ago',  color: 'red'    },
-    { type: 'Brute Force on SSH',  source: '45.67.89.12',  action: 'Blocked',   time: '5m ago',  color: 'orange' },
-    { type: 'DoS attack detected', source: '203.45.6.78',  action: 'Mitigated', time: '8m ago',  color: 'yellow' },
-  ];
+/* Helper: format bandwidth */
+const formatBandwidth = (mbps) => {
+  if (mbps >= 1) return `${mbps.toFixed(1)} MB/s`;
+  return `${(mbps * 1024).toFixed(0)} KB/s`;
+};
+
+/* Helper: format time from ISO string */
+const formatTime = (isoStr) => {
+  try {
+    const d = new Date(isoStr);
+    const now = new Date();
+    const diffMs = now - d;
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin < 1) return 'just now';
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    return `${diffHr}h ago`;
+  } catch {
+    return isoStr;
+  }
+};
+
+/* Helper: get severity color class */
+const getSeverityColor = (severity) => {
+  switch (severity) {
+    case 'critical': return 'red';
+    case 'high': return 'orange';
+    case 'medium': return 'yellow';
+    default: return 'yellow';
+  }
+};
+
+/* Helper: compute attack distribution from alerts */
+const computeAttackDist = (alerts) => {
+  const typeColors = {
+    'DoS': '#ff003c',
+    'Port Scan': '#ff9d00',
+    'Brute Force': '#b000ff',
+    'DDoS': '#00f0ff',
+    'AI Triggered Attack Simulation': '#ff003c',
+  };
+  const defaultColor = '#6366f1';
+  const counts = {};
+  let total = alerts.length || 1;
+
+  alerts.forEach(a => {
+    const t = a.type || 'Unknown';
+    counts[t] = (counts[t] || 0) + 1;
+  });
+
+  return Object.entries(counts).map(([label, count]) => ({
+    label,
+    pct: Math.round((count / total) * 100),
+    color: typeColors[label] || defaultColor,
+  }));
+};
+
+const DashboardTab = ({ stats = {}, alerts = [] }) => {
+  const bandwidth = stats.bandwidth_mbps || 0;
+  const connections = stats.active_connections || 0;
+  const threatsBlocked = stats.threats_blocked || 0;
+  const defcon = stats.defcon_level || 5;
+  const attackDist = computeAttackDist(alerts);
 
   return (
     <>
@@ -36,15 +93,13 @@ const DashboardTab = () => {
          ══════════════════════════════════════ */}
       <div className="md:hidden">
 
-        {/* ── FULL VIEWPORT HERO ──
-            Escapes the App's px-4 container with negative margins.
-            100svh = full visible screen height on mobile browsers.        */}
+        {/* ── FULL VIEWPORT HERO ── */}
         <div style={{
           position:       'relative',
           width:          '100vw',
           height:         '100svh',
-          marginLeft:     '-1rem',   /* cancel App px-4 left  */
-          marginTop:      '-0.5rem', /* cancel App pt-2 top   */
+          marginLeft:     '-1rem',
+          marginTop:      '-0.5rem',
           overflow:       'hidden',
           flexShrink:      0,
         }}>
@@ -87,7 +142,7 @@ const DashboardTab = () => {
               letterSpacing: '0.26em',
               textShadow:    '0 0 14px rgba(0,240,255,0.9)',
             }}>
-              Intelligent Protection Active
+              DEFCON {defcon} — {threatsBlocked} Threats Blocked
             </p>
 
             {/* SECURE badge */}
@@ -97,24 +152,24 @@ const DashboardTab = () => {
               gap:           '0.4rem',
               marginTop:     '1.1rem',
               padding:       '5px 16px',
-              background:    'rgba(0,255,0,0.1)',
-              border:        '1px solid rgba(0,255,0,0.45)',
+              background:    defcon <= 2 ? 'rgba(255,0,0,0.1)' : 'rgba(0,255,0,0.1)',
+              border:        defcon <= 2 ? '1px solid rgba(255,0,0,0.45)' : '1px solid rgba(0,255,0,0.45)',
               borderRadius:  '999px',
-              color:         '#00ff00',
+              color:         defcon <= 2 ? '#ff4444' : '#00ff00',
               fontSize:      '0.68rem',
               fontWeight:    700,
               letterSpacing: '0.22em',
-              textShadow:    '0 0 10px rgba(0,255,0,0.6)',
+              textShadow:    defcon <= 2 ? '0 0 10px rgba(255,0,0,0.6)' : '0 0 10px rgba(0,255,0,0.6)',
             }}>
               <span style={{
                 display:      'inline-block',
                 width:         8,
                 height:        8,
                 borderRadius: '50%',
-                background:   '#00ff00',
-                boxShadow:    '0 0 8px #00ff00',
+                background:   defcon <= 2 ? '#ff4444' : '#00ff00',
+                boxShadow:    defcon <= 2 ? '0 0 8px #ff4444' : '0 0 8px #00ff00',
               }} />
-              SECURE
+              {defcon <= 2 ? 'THREAT DETECTED' : 'SECURE'}
             </div>
           </div>
         </div>
@@ -129,12 +184,11 @@ const DashboardTab = () => {
           <div className="glass-panel">
             <h2 className="section-header" style={{ marginBottom:'0.75rem' }}>Network Telemetry</h2>
             <div style={{ display:'flex', gap:'1rem', marginBottom:'0.5rem', fontSize:'0.72rem', fontFamily:'monospace' }}>
-              <span style={{ color:'#60a5fa', fontWeight:700 }}>TCP: 65%</span>
-              <span style={{ color:'#00f0ff', fontWeight:700 }}>UDP: 30%</span>
-              <span style={{ color:'#9ca3af', fontWeight:700 }}>ICMP: 5%</span>
+              <span style={{ color:'#60a5fa', fontWeight:700 }}>Bandwidth: {formatBandwidth(bandwidth)}</span>
+              <span style={{ color:'#00f0ff', fontWeight:700 }}>Connections: {connections}</span>
             </div>
             <div style={{ fontSize:'0.72rem', color:'#6b7280', marginBottom:'0.5rem' }}>
-              Avg Packet Size: <span style={{ color:'#e2e8f0' }}>842 bytes</span>
+              DEFCON Level: <span style={{ color: defcon <= 2 ? '#ef4444' : '#e2e8f0', fontWeight: 700 }}>{defcon}</span>
             </div>
             <div className="line-chart-bg" style={{ height:112, borderRadius:8, position:'relative', marginTop:8 }}>
               <svg style={{ position:'absolute', bottom:0, width:'100%', height:'100%' }}
@@ -174,41 +228,21 @@ const DashboardTab = () => {
             <h1 className="text-3xl md:text-4xl font-black text-white tracking-wider mb-2 drop-shadow-md">
               IIDPS NEXUS
             </h1>
-            <p className="text-lg text-gray-300 font-medium mb-4">Intelligent Protection Active</p>
+            <p className="text-lg text-gray-300 font-medium mb-4">DEFCON {defcon} — {threatsBlocked} Threats Blocked</p>
             <div className="status-badge flex items-center gap-2 font-bold tracking-widest text-sm">
-              <span className="w-2 h-2 rounded-full bg-[#00ff00] animate-pulse"></span>
-              SECURE
+              <span className={`w-2 h-2 rounded-full animate-pulse ${defcon <= 2 ? 'bg-red-500' : 'bg-[#00ff00]'}`}></span>
+              {defcon <= 2 ? 'THREAT DETECTED' : 'SECURE'}
             </div>
           </div>
         </div>
 
-          {/* <div className="grid grid-cols-2 gap-4">
-            <div className="glass-panel p-4">
-              <div className="flex justify-between items-start mb-2"><span className="text-xs text-gray-400 font-bold uppercase">Packets/s</span><Activity className="w-4 h-4 text-blue-400" /></div>
-              <div className="text-2xl font-black font-mono text-blue-400">14,230</div>
-            </div>
-            <div className="glass-panel p-4">
-              <div className="flex justify-between items-start mb-2"><span className="text-xs text-gray-400 font-bold uppercase">Bytes/s</span><Database className="w-4 h-4 text-[#00f0ff]" /></div>
-              <div className="text-2xl font-black font-mono text-[#00f0ff]">4.2 MB</div>
-            </div>
-            <div className="glass-panel p-4">
-              <div className="flex justify-between items-start mb-2"><span className="text-xs text-gray-400 font-bold uppercase">Active Threats</span><AlertTriangle className="w-4 h-4 text-red-500" /></div>
-              <div className="text-2xl font-black font-mono text-red-500">3</div>
-            </div>
-            <div className="glass-panel p-4">
-              <div className="flex justify-between items-start mb-2"><span className="text-xs text-gray-400 font-bold uppercase">Blocked IPs</span><ShieldOff className="w-4 h-4 text-orange-500" /></div>
-              <div className="text-2xl font-black font-mono text-orange-500">15</div>
-            </div>
-          </div> */}
-
           <div className="glass-panel">
             <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 border-b border-white/5 pb-2">Network Telemetry</h2>
             <div className="flex gap-4 mb-4 text-xs font-mono">
-              <span className="text-blue-400 font-bold">TCP: 65%</span>
-              <span className="text-[#00f0ff] font-bold">UDP: 30%</span>
-              <span className="text-gray-400 font-bold">ICMP: 5%</span>
+              <span className="text-blue-400 font-bold">Bandwidth: {formatBandwidth(bandwidth)}</span>
+              <span className="text-[#00f0ff] font-bold">Connections: {connections}</span>
             </div>
-            <div className="text-xs text-gray-500 mb-2">Avg Packet Size: <span className="text-gray-200">842 bytes</span></div>
+            <div className="text-xs text-gray-500 mb-2">DEFCON Level: <span className={`font-bold ${defcon <= 2 ? 'text-red-400' : 'text-gray-200'}`}>{defcon}</span></div>
             <div className="h-32 w-full rounded-lg line-chart-bg relative mt-4">
               <svg className="w-full h-full absolute bottom-0" preserveAspectRatio="none" viewBox="0 0 100 100">
                 <path d="M0,100 L0,70 Q10,60 20,80 T40,50 T60,60 T80,30 T100,40 L100,100 Z" fill="rgba(0,240,255,0.15)" />
@@ -225,13 +259,57 @@ const DashboardTab = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="glass-panel flex flex-col items-center">
               <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 w-full border-b border-white/5 pb-2">Attack Distribution</h2>
-              <div className="pie-chart my-2"></div>
-              <div className="w-full grid grid-cols-2 gap-x-2 gap-y-3 text-xs font-mono mt-4">
-                <div className="flex items-center gap-2"><div className="w-2 h-2 bg-[#ff003c] rounded-full shadow-[0_0_5px_#ff003c]"></div>DoS: 45%</div>
-                <div className="flex items-center gap-2"><div className="w-2 h-2 bg-[#ff9d00] rounded-full shadow-[0_0_5px_#ff9d00]"></div>Port Scan: 30%</div>
-                <div className="flex items-center gap-2"><div className="w-2 h-2 bg-[#b000ff] rounded-full shadow-[0_0_5px_#b000ff]"></div>Bruteforce: 20%</div>
-                <div className="flex items-center gap-2"><div className="w-2 h-2 bg-[#00f0ff] rounded-full shadow-[0_0_5px_#00f0ff]"></div>DDoS: 5%</div>
-              </div>
+              {alerts.length > 0 ? (
+                <>
+                  {/* Dynamic SVG donut */}
+                  <div className="relative my-2" style={{ width: 150, height: 150 }}>
+                    <svg viewBox="0 0 150 150" width="150" height="150">
+                      <circle cx="75" cy="75" r="55" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth="22"/>
+                      {(() => {
+                        const circumference = 2 * Math.PI * 55;
+                        let offset = 0;
+                        return attackDist.map((d, i) => {
+                          const dash = (d.pct / 100) * circumference;
+                          const gap = circumference - dash;
+                          const el = (
+                            <circle key={i} cx="75" cy="75" r="55" fill="none"
+                              stroke={d.color} strokeWidth="22"
+                              strokeDasharray={`${dash} ${gap}`}
+                              strokeDashoffset={-offset}
+                              style={{ transform: 'rotate(-90deg)', transformOrigin: '75px 75px', filter: `drop-shadow(0 0 4px ${d.color})` }}
+                            />
+                          );
+                          offset += dash;
+                          return el;
+                        });
+                      })()}
+                      <circle cx="75" cy="75" r="40" fill="var(--bg-panel, #111827)"/>
+                      <text x="75" y="72" textAnchor="middle" fill="#94a3b8" fontSize="7" fontFamily="monospace" fontWeight="600">TOTAL</text>
+                      <text x="75" y="85" textAnchor="middle" fill="#e2e8f0" fontSize="14" fontFamily="monospace" fontWeight="800">{alerts.length}</text>
+                    </svg>
+                  </div>
+                  <div className="w-full grid grid-cols-2 gap-x-2 gap-y-3 text-xs font-mono mt-4">
+                    {attackDist.map(d => (
+                      <div key={d.label} className="flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full" style={{ background: d.color, boxShadow: `0 0 5px ${d.color}` }}></div>
+                        {d.label}: {d.pct}%
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-8 text-gray-500">
+                  <div className="relative my-2" style={{ width: 150, height: 150 }}>
+                    <svg viewBox="0 0 150 150" width="150" height="150">
+                      <circle cx="75" cy="75" r="55" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth="22"/>
+                      <circle cx="75" cy="75" r="40" fill="var(--bg-panel, #111827)"/>
+                      <text x="75" y="72" textAnchor="middle" fill="#94a3b8" fontSize="7" fontFamily="monospace" fontWeight="600">TOTAL</text>
+                      <text x="75" y="85" textAnchor="middle" fill="#4b5563" fontSize="14" fontFamily="monospace" fontWeight="800">0</text>
+                    </svg>
+                  </div>
+                  <span className="text-sm">No attacks detected</span>
+                </div>
+              )}
             </div>
             <div className="glass-panel flex flex-col">
               <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 border-b border-white/5 pb-2">Quick Actions</h2>
@@ -258,24 +336,31 @@ const DashboardTab = () => {
               </span>
             </div>
             <div className="flex flex-col gap-3">
-              {mockAlerts.map((alert, idx) => (
-                <div key={idx} className="flex justify-between items-center bg-black/40 p-3 rounded-lg border border-white/5 gap-2">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-2.5 h-2.5 rounded-full ${
-                      alert.color==='red'    ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' :
-                      alert.color==='orange' ? 'bg-orange-500 shadow-[0_0_8px_#f97316]' :
-                                               'bg-yellow-500 shadow-[0_0_8px_#eab308]'}`} />
-                    <span className="text-sm text-gray-200">
-                      {alert.type} from <span className="font-mono text-gray-400">{alert.source}</span>
-                      <span className={`ml-2 text-xs font-bold px-2 py-0.5 rounded ${
-                        alert.action==='Blocked' ? 'bg-red-500/20 text-red-400' : 'bg-yellow-500/20 text-yellow-400'}`}>
-                        {alert.action}
+              {alerts.length > 0 ? alerts.slice(0, 5).map((alert, idx) => {
+                const color = getSeverityColor(alert.severity);
+                return (
+                  <div key={alert.id || idx} className="flex justify-between items-center bg-black/40 p-3 rounded-lg border border-white/5 gap-2">
+                    <div className="flex items-center gap-3">
+                      <div className={`w-2.5 h-2.5 rounded-full ${
+                        color==='red'    ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' :
+                        color==='orange' ? 'bg-orange-500 shadow-[0_0_8px_#f97316]' :
+                                           'bg-yellow-500 shadow-[0_0_8px_#eab308]'}`} />
+                      <span className="text-sm text-gray-200">
+                        {alert.type} from <span className="font-mono text-gray-400">{alert.ip}</span>
+                        <span className={`ml-2 text-xs font-bold px-2 py-0.5 rounded ${
+                          alert.action==='Blocked' ? 'bg-red-500/20 text-red-400' : 'bg-yellow-500/20 text-yellow-400'}`}>
+                          {alert.action || 'Logged'}
+                        </span>
                       </span>
-                    </span>
+                    </div>
+                    <span className="text-xs text-gray-500 font-mono">{formatTime(alert.time)}</span>
                   </div>
-                  <span className="text-xs text-gray-500 font-mono">{alert.time}</span>
+                );
+              }) : (
+                <div className="text-center text-gray-500 py-8 text-sm">
+                  No threats detected — System is clean.
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
