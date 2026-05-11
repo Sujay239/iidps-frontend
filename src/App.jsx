@@ -1,23 +1,117 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import DashboardTab from './components/DashboardTab';
 import AlertsTab from './components/AlertsTab';
 import SettingsTab from './components/SettingsTab';
 import QuickActionsTab from './components/QuickActionsTab';
-import LinkCheckerTab from './components/LinkCheckerTab';
-import { Shield, LayoutDashboard, Bell, BarChart2, Settings, Zap, Link2 } from 'lucide-react';
+import { Shield, LayoutDashboard, Bell, BarChart2, Settings, Zap } from 'lucide-react';
+import { fetchDashboardData, WS_URL } from './services/api';
 import './index.css';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'alerts',    label: 'Alerts',    icon: Bell },
   { id: 'quick',     label: 'Quick',     icon: Zap },
-  { id: 'links',     label: 'Links',     icon: Link2 },
+  { id: 'analytics', label: 'Analytics', icon: BarChart2 },
   { id: 'settings',  label: 'Settings',  icon: Settings },
 ];
 
+const SETTINGS_DEFAULTS = {
+  sensitivity: 80,
+  autoBlock: true,
+  voiceAssistant: true,
+  alertSound: true,
+  emailNotif: false,
+};
+
 function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [isConnected] = useState(true);
+  const [isConnected, setIsConnected] = useState(false);
+  const [uptime, setUptime] = useState('0h 0m');
+
+  // Live data from backend
+  const [stats, setStats] = useState({
+    bandwidth_mbps: 0,
+    active_connections: 0,
+    threats_blocked: 0,
+    defcon_level: 5,
+  });
+  const [alerts, setAlerts] = useState([]);
+  const startTimeRef = useRef(Date.now());
+
+  // Lifted settings state — survives tab switches
+  const [savedSettings, setSavedSettings] = useState({ ...SETTINGS_DEFAULTS });
+
+  // Uptime timer
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const diff = Date.now() - startTimeRef.current;
+      const hours = Math.floor(diff / 3600000);
+      const mins = Math.floor((diff % 3600000) / 60000);
+      setUptime(`${hours}h ${mins}m`);
+    }, 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Poll backend for dashboard data every 3 seconds
+  const pollData = useCallback(async () => {
+    const data = await fetchDashboardData();
+    if (data) {
+      setStats(data.stats);
+      setAlerts(data.recent_alerts || []);
+      setIsConnected(true);
+    } else {
+      setIsConnected(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    pollData();
+    const interval = setInterval(pollData, 3000);
+    return () => clearInterval(interval);
+  }, [pollData]);
+
+  // WebSocket for real-time alerts
+  useEffect(() => {
+    let ws;
+    let reconnectTimeout;
+
+    const connect = () => {
+      ws = new WebSocket(WS_URL);
+
+      ws.onopen = () => {
+        console.log('[WS] Connected to alert stream');
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'NEW_ALERT' && message.data) {
+            setAlerts(prev => [message.data, ...prev].slice(0, 20));
+            // Re-poll to sync stats
+            pollData();
+          }
+        } catch (e) {
+          console.error('[WS] Parse error:', e);
+        }
+      };
+
+      ws.onclose = () => {
+        console.log('[WS] Disconnected, reconnecting in 5s...');
+        reconnectTimeout = setTimeout(connect, 5000);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    };
+
+    connect();
+
+    return () => {
+      clearTimeout(reconnectTimeout);
+      if (ws) ws.close();
+    };
+  }, [pollData]);
 
   return (
     <div className="app-container min-h-screen flex flex-col text-gray-200">
@@ -58,22 +152,28 @@ function App() {
             </span>
           </div>
           <div className="hidden lg:block text-gray-400 font-mono">
-            Uptime: 3h 24m | User: Admin
+            Uptime: {uptime} | DEFCON {stats.defcon_level}
           </div>
         </div>
       </header>
 
       {/* ── MOBILE TOP BAR ── */}
-      <header className="md:hidden flex items-center justify-between px-4 pt-4 pb-2 relative z-20">
-        <div className="flex items-center gap-2">
-          <Shield className="w-6 h-6 text-[#00f0ff]" />
-          <h1 className="text-base header-title m-0 tracking-widest">IIDPS NEXUS</h1>
+      <header className="md:hidden flex w-full items-center justify-between px-6 pt-5 pb-3 relative z-20">
+        <div className="flex items-center gap-3">
+          <Shield className="w-5 h-5 text-[#00f0ff] shrink-0" />
+          <h1 className="text-sm font-bold header-title m-0 tracking-[0.2em] whitespace-nowrap">
+            IIDPS NEXUS
+          </h1>
         </div>
-        <div className="flex items-center gap-2 bg-black/40 px-3 py-1 rounded-full border border-white/10">
-          <div className={`w-2 h-2 rounded-full ${isConnected
-            ? 'bg-emerald-500 shadow-[0_0_8px_#10b981] animate-pulse'
-            : 'bg-red-500'}`}></div>
-          <span className="text-xs text-gray-300 font-mono tracking-wider">
+        <div className="flex items-center gap-2 bg-black/40 px-3 py-1.5 rounded-full border border-white/10 backdrop-blur-sm">
+          <div
+            className={`w-1.5 h-1.5 rounded-full ${
+              isConnected
+                ? 'bg-emerald-500 shadow-[0_0_8px_#10b981] animate-pulse'
+                : 'bg-red-500'
+            }`}
+          />
+          <span className="text-[10px] text-gray-300 font-mono font-medium tracking-widest leading-none">
             {isConnected ? 'SECURE' : 'OFFLINE'}
           </span>
         </div>
@@ -83,12 +183,20 @@ function App() {
       <main className="flex-1 w-full relative z-10
                        px-4 pb-24 md:pb-6 md:px-4 lg:px-8
                        pt-0 md:pt-0">
-        {activeTab === 'dashboard' && <DashboardTab />}
-        {activeTab === 'alerts'    && <AlertsTab />}
+        {activeTab === 'dashboard' && <DashboardTab stats={stats} alerts={alerts} />}
+        {activeTab === 'alerts'    && <AlertsTab alerts={alerts} stats={stats} />}
         {activeTab === 'quick'     && <QuickActionsTab />}
-        {activeTab === 'links'     && <LinkCheckerTab />}
-
-        {activeTab === 'settings'  && <SettingsTab />}
+        {activeTab === 'analytics' && (
+          <div className="glass-panel flex items-center justify-center text-gray-500 min-h-[400px]">
+            Analytics Module (Coming Soon)
+          </div>
+        )}
+        {activeTab === 'settings' && (
+          <SettingsTab
+            savedSettings={savedSettings}
+            onSave={(newSettings) => setSavedSettings(newSettings)}
+          />
+        )}
       </main>
 
       {/* ── MOBILE BOTTOM NAV ── */}
@@ -112,7 +220,7 @@ function App() {
                               ? 'bg-[#00f0ff]/10 shadow-[0_0_12px_rgba(0,240,255,0.2)]'
                               : ''}`}>
               <Icon className="w-5 h-5" />
-              {id === 'alerts' && (
+              {id === 'alerts' && alerts.length > 0 && (
                 <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full
                                  shadow-[0_0_6px_#ef4444]"></span>
               )}
